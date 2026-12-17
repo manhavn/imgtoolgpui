@@ -1,0 +1,190 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            mode: linux-native
+            archive: imgtoolgpui-x86_64-unknown-linux-gnu.tar.gz
+
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04
+            mode: docker-all
+            selector: linux-arm64
+            archive: imgtoolgpui-aarch64-unknown-linux-gnu.tar.gz
+
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+            mode: docker-all
+            selector: linux-musl-amd64
+            archive: imgtoolgpui-x86_64-unknown-linux-musl.tar.gz
+
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04
+            mode: docker-all
+            selector: linux-musl-arm64
+            archive: imgtoolgpui-aarch64-unknown-linux-musl.tar.gz
+
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            mode: windows
+            msvc_arch: amd64
+            archive: imgtoolgpui-x86_64-pc-windows-msvc.zip
+
+          - target: aarch64-pc-windows-msvc
+            os: windows-latest
+            mode: windows
+            msvc_arch: amd64_arm64
+            archive: imgtoolgpui-aarch64-pc-windows-msvc.zip
+
+          - target: aarch64-apple-darwin
+            os: macos-15
+            mode: macos
+            archive: imgtoolgpui-aarch64-apple-darwin.tar.gz
+
+          - target: x86_64-apple-darwin
+            os: macos-15
+            mode: macos
+            archive: imgtoolgpui-x86_64-apple-darwin.tar.gz
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux native GPUI dependencies
+        if: matrix.mode == 'linux-native'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxcb1-dev libxcb-render0-dev libxcb-shm0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libfreetype-dev libfontconfig1-dev \
+            libwayland-dev pkg-config
+
+      - name: Set up MSVC
+        if: matrix.mode == 'windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc_arch }}
+
+      - name: Locate x64 fxc.exe for GPUI D3D11 shaders
+        if: matrix.mode == 'windows'
+        shell: pwsh
+        run: |
+          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $fxc -and $env:WindowsSdkDir) {
+            $fxc = Get-ChildItem "$env:WindowsSdkDir\bin\*\x64\fxc.exe" -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending |
+              Select-Object -First 1
+          }
+          if (-not $fxc) {
+            throw "Could not locate x64 fxc.exe in Windows SDK"
+          }
+          Write-Host "Using GPUI_FXC_PATH=$($fxc.FullName)"
+          "GPUI_FXC_PATH=$($fxc.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Install Rust toolchain
+        if: matrix.mode != 'docker-all'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        if: matrix.mode != 'docker-all'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build & package (Linux native / macOS)
+        if: matrix.mode == 'linux-native' || matrix.mode == 'macos'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: ./build-release.sh
+
+      - name: Build & package (Linux Docker cross)
+        if: matrix.mode == 'docker-all'
+        run: ./build-all.sh ${{ matrix.selector }}
+
+      - name: Build & package (Windows)
+        if: matrix.mode == 'windows'
+        shell: pwsh
+        run: |
+          cargo build --release --target ${{ matrix.target }}
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          Compress-Archive -Path "target\${{ matrix.target }}\release\imgtoolgpui.exe" -DestinationPath "release\${{ matrix.archive }}" -Force
+
+      - name: Collect Windows D3D11 precompiled shaders (.cso)
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $cso = Get-ChildItem -Path "target\${{ matrix.target }}\release\build\gpui_renderer_d3d11-*\out\*.cso" -ErrorAction SilentlyContinue
+          if (-not $cso) {
+            $cso = Get-ChildItem -Path "target\${{ matrix.target }}\release\build\gpui_renderer_d3d11\*\out\*.cso" -ErrorAction SilentlyContinue
+          }
+          New-Item -ItemType Directory -Force -Path shaders-cso | Out-Null
+          $cso | Copy-Item -Destination shaders-cso\ -Force
+          Get-ChildItem shaders-cso
+
+      - name: Upload Windows D3D11 shaders artifact
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-windows-shaders
+          path: shaders-cso/*.cso
+          if-no-files-found: warn
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: release/${{ matrix.archive }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release
+          LC_ALL=C sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/*.tar.gz release/*.zip release/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" release/*.tar.gz release/*.zip release/SHA256SUMS.txt \
+              --title "$TAG" \
+              --generate-notes
+          fi
