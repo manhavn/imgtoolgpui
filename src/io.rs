@@ -271,6 +271,38 @@ fn try_wl_paste_image() -> Result<RgbaImage, String> {
     Ok(decoded.into_rgba8())
 }
 
+/// Reads UTF-8 text from the system clipboard (used for pasting Vietnamese/Unicode text in Text mode).
+pub fn paste_text_from_clipboard() -> Option<String> {
+    if let Ok(mut clipboard) = arboard::Clipboard::new() {
+        if let Ok(text) = clipboard.get_text() {
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    if is_wayland_session() {
+        for args in [&["--no-newline"][..], &[][..]] {
+            if let Ok(output) = Command::new("wl-paste")
+                .args(args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .output()
+            {
+                if output.status.success() && !output.stdout.is_empty() {
+                    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+                    if !text.is_empty() {
+                        return Some(text);
+                    }
+                }
+            }
+        }
+    }
+
+    None
+}
+
 /// Lists all supported sibling image files in the same directory as `current_file`,
 /// sorted alphabetically (case-insensitive) for `◀` / `▶` folder navigation.
 pub fn list_sibling_images(current_file: &Path) -> (Vec<PathBuf>, Option<usize>) {

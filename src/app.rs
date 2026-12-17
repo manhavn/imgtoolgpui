@@ -422,7 +422,9 @@ impl ImgToolGpuiApp {
             Tool::Text => {
                 self.commit_text();
                 self.text_entry = Some((pt, String::new()));
-                self.status = "Type text, then Enter to place; Esc to cancel".into();
+                self.status =
+                    "Type or Ctrl+V paste text, Enter to place, Shift+Enter newline, Esc to cancel"
+                        .into();
             }
             Tool::NumberStamp => {
                 let number = self.state.next_number;
@@ -535,15 +537,40 @@ impl ImgToolGpuiApp {
         let m = event.keystroke.modifiers;
         let cmd = m.control || m.platform;
         if self.text_entry.is_some() {
-            match k.as_str() {
-                "enter" | "return" => self.commit_text(),
-                "escape" => self.text_entry = None,
-                "backspace" => {
-                    if let Some((_, text)) = &mut self.text_entry { text.pop(); }
+            let is_paste = (cmd && k == "v") || (!cmd && m.shift && k == "insert");
+            if is_paste {
+                let pasted = cx
+                    .read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .filter(|s| !s.is_empty())
+                    .or_else(io::paste_text_from_clipboard);
+                if let Some(raw) = pasted {
+                    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+                    if let Some((_, text)) = &mut self.text_entry {
+                        text.push_str(&normalized);
+                    }
+                }
+                cx.notify();
+                return;
+            }
+            match (k.as_str(), m.shift) {
+                ("enter" | "return", true) => {
+                    if let Some((_, text)) = &mut self.text_entry {
+                        text.push('\n');
+                    }
+                }
+                ("enter" | "return", false) => self.commit_text(),
+                ("escape", _) => self.text_entry = None,
+                ("backspace", _) => {
+                    if let Some((_, text)) = &mut self.text_entry {
+                        text.pop();
+                    }
                 }
                 _ if !cmd => {
                     if let Some(ch) = &event.keystroke.key_char {
-                        if let Some((_, text)) = &mut self.text_entry { text.push_str(ch); }
+                        if let Some((_, text)) = &mut self.text_entry {
+                            text.push_str(ch);
+                        }
                     }
                 }
                 _ => {}

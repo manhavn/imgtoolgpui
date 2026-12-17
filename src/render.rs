@@ -22,6 +22,10 @@ pub fn render_final_image(base: &RgbaImage, annotations: &[Annotation]) -> RgbaI
     canvas
 }
 
+fn supports_vietnamese(font: &FontArc) -> bool {
+    font.glyph_id('ệ').0 != 0 && font.glyph_id('ư').0 != 0 && font.glyph_id('đ').0 != 0
+}
+
 // Load a system font for the CPU-native-resolution text rasterizer. No GUI toolkit font assets.
 static DEFAULT_FONT: LazyLock<FontArc> = LazyLock::new(|| {
     let mut db = fontdb::Database::new();
@@ -46,12 +50,20 @@ static DEFAULT_FONT: LazyLock<FontArc> = LazyLock::new(|| {
         .flatten()
     };
 
-    let query = fontdb::Query {
-        families: &preferred_families,
-        ..Default::default()
-    };
-    if let Some(font) = db.query(&query).and_then(load_face) {
-        return font;
+    let mut fallback_font: Option<FontArc> = None;
+    for family in preferred_families {
+        let query = fontdb::Query {
+            families: &[family],
+            ..Default::default()
+        };
+        if let Some(font) = db.query(&query).and_then(load_face) {
+            if supports_vietnamese(&font) {
+                return font;
+            }
+            if fallback_font.is_none() {
+                fallback_font = Some(font);
+            }
+        }
     }
 
     let mut candidates: Vec<_> = db.faces().collect();
@@ -67,11 +79,16 @@ static DEFAULT_FONT: LazyLock<FontArc> = LazyLock::new(|| {
 
     for face in candidates {
         if let Some(font) = load_face(face.id) {
-            return font;
+            if supports_vietnamese(&font) {
+                return font;
+            }
+            if fallback_font.is_none() {
+                fallback_font = Some(font);
+            }
         }
     }
 
-    panic!("No loadable system font found for annotation text");
+    fallback_font.expect("No loadable system font found for annotation text")
 });
 
 fn default_font() -> &'static FontArc {
@@ -1076,5 +1093,38 @@ mod tests {
                 assert_eq!(actual, expected);
             }
         }
+    }
+
+    #[test]
+    fn renders_vietnamese_utf8_text_without_missing_glyphs() {
+        let font = default_font();
+        for ch in ['ă', 'â', 'đ', 'ê', 'ô', 'ơ', 'ư', 'ệ', 'ữ'] {
+            assert_ne!(
+                font.glyph_id(ch).0,
+                0,
+                "Expected font glyph for Vietnamese char '{ch}'"
+            );
+        }
+
+        let base = RgbaImage::from_pixel(320, 80, Rgba([15, 23, 42, 255]));
+        let out = render_final_image(
+            &base,
+            &[Annotation {
+                id: 1,
+                color: Color32::WHITE,
+                stroke_width: 2.0,
+                kind: AnnotationKind::Text {
+                    pos: Pt::new(10.0, 12.0),
+                    text: "Tiếng Việt có dấu: ă â đ ê ô ơ ư ệ ữ".to_string(),
+                    font_size: 20.0,
+                    bg_box: false,
+                },
+            }],
+        );
+        let changed = out
+            .pixels()
+            .filter(|p| p.0 != [15, 23, 42, 255])
+            .count();
+        assert!(changed > 50, "Expected rendered Vietnamese glyphs");
     }
 }

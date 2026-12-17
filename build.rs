@@ -21,34 +21,45 @@ fn main() {
 }
 
 fn link_linux_shlibs() {
-    let standard_dirs = [
-        PathBuf::from("/usr/lib/x86_64-linux-gnu"),
-        PathBuf::from("/usr/lib/aarch64-linux-gnu"),
-        PathBuf::from("/usr/lib64"),
-        PathBuf::from("/usr/lib"),
-        PathBuf::from("/lib/x86_64-linux-gnu"),
-        PathBuf::from("/usr/local/lib"),
-    ];
+    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let standard_dirs: Vec<PathBuf> = match target_arch.as_str() {
+        "x86_64" => vec![
+            PathBuf::from("/usr/lib/x86_64-linux-gnu"),
+            PathBuf::from("/lib/x86_64-linux-gnu"),
+            PathBuf::from("/usr/lib64"),
+            PathBuf::from("/usr/lib"),
+            PathBuf::from("/usr/local/lib"),
+        ],
+        "aarch64" => vec![
+            PathBuf::from("/usr/lib/aarch64-linux-gnu"),
+            PathBuf::from("/lib/aarch64-linux-gnu"),
+        ],
+        _ => vec![PathBuf::from("/usr/lib"), PathBuf::from("/usr/local/lib")],
+    };
 
     let mut link_dirs = Vec::new();
     if let Some(paths) = env::var_os("LIBRARY_PATH") {
         link_dirs.extend(env::split_paths(&paths));
     }
     link_dirs.extend(standard_dirs.iter().cloned());
-    if let Some(home) = env::var_os("HOME") {
-        link_dirs.push(
-            PathBuf::from(home)
-                .join(".local")
-                .join("gui-sysroot")
-                .join("usr")
-                .join("lib")
-                .join("x86_64-linux-gnu"),
-        );
+    if target_arch == "x86_64" {
+        if let Some(home) = env::var_os("HOME") {
+            link_dirs.push(
+                PathBuf::from(home)
+                    .join(".local")
+                    .join("gui-sysroot")
+                    .join("usr")
+                    .join("lib")
+                    .join("x86_64-linux-gnu"),
+            );
+        }
     }
 
     let mut runtime_dirs = Vec::new();
-    if let Some(paths) = env::var_os("LD_LIBRARY_PATH") {
-        runtime_dirs.extend(env::split_paths(&paths));
+    if target_arch == env::consts::ARCH {
+        if let Some(paths) = env::var_os("LD_LIBRARY_PATH") {
+            runtime_dirs.extend(env::split_paths(&paths));
+        }
     }
     runtime_dirs.extend(standard_dirs.iter().cloned());
 
