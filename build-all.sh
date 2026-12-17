@@ -4,6 +4,8 @@ set -euo pipefail
 PROJECT_NAME="imgtoolgpui"
 BIN_NAME="imgtoolgpui"
 ARM64_IMAGE="imgtoolgpui-cross-arm64:bookworm"
+MUSL_HASH="$(sha256sum docker/Dockerfile.linux-musl 2>/dev/null | cut -c1-8 || shasum -a 256 docker/Dockerfile.linux-musl | cut -c1-8)"
+MUSL_IMAGE="imgtoolgpui-cross-musl:alpine-${MUSL_HASH}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
@@ -101,6 +103,78 @@ build_linux_arm64() {
   BUILT_TARGETS+=("$target")
 }
 
+ensure_musl_image() {
+  local engine="$1"
+  if ! "$engine" image inspect "$MUSL_IMAGE" >/dev/null 2>&1; then
+    "$engine" build --platform linux/amd64 -t "$MUSL_IMAGE" -f docker/Dockerfile.linux-musl .
+  fi
+}
+
+build_linux_musl_amd64() {
+  local target="x86_64-unknown-linux-musl"
+  local engine
+  if ! engine="$(detect_container_engine)"; then
+    echo "Skipping $target: neither docker nor podman daemon is available"
+    SKIPPED_TARGETS+=("$target (no docker/podman)")
+    return 0
+  fi
+
+  echo "==> Building $target via $engine ($MUSL_IMAGE)"
+  ensure_musl_image "$engine"
+
+  local cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+  mkdir -p "$cargo_home"
+  "$engine" run --rm \
+    -u "$(id -u):$(id -g)" \
+    -e CARGO_HOME=/cargo \
+    -e RUSTUP_HOME=/usr/local/rustup \
+    -e CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-feature=-crt-static" \
+    -v "$cargo_home:/cargo" \
+    -v "$ROOT_DIR:/work" \
+    -w /work \
+    "$MUSL_IMAGE" \
+    cargo build --release --target "$target"
+
+  package_tar "$target"
+  BUILT_TARGETS+=("$target")
+}
+
+build_linux_musl_arm64() {
+  local target="aarch64-unknown-linux-musl"
+  local engine
+  if ! engine="$(detect_container_engine)"; then
+    echo "Skipping $target: neither docker nor podman daemon is available"
+    SKIPPED_TARGETS+=("$target (no docker/podman)")
+    return 0
+  fi
+
+  echo "==> Building $target via $engine ($MUSL_IMAGE)"
+  ensure_musl_image "$engine"
+
+  local cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+  mkdir -p "$cargo_home"
+  "$engine" run --rm \
+    -u "$(id -u):$(id -g)" \
+    -e CARGO_HOME=/cargo \
+    -e RUSTUP_HOME=/usr/local/rustup \
+    -e CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=/usr/local/bin/aarch64-musl-cc \
+    -e CC_aarch64_unknown_linux_musl=/usr/local/bin/aarch64-musl-cc \
+    -e CXX_aarch64_unknown_linux_musl=/usr/local/bin/aarch64-musl-cxx \
+    -e AR_aarch64_unknown_linux_musl=/usr/local/bin/aarch64-musl-ar \
+    -e PKG_CONFIG_ALLOW_CROSS=1 \
+    -e PKG_CONFIG_LIBDIR=/sysroot-arm64/usr/lib/pkgconfig:/sysroot-arm64/usr/share/pkgconfig \
+    -e PKG_CONFIG_SYSROOT_DIR=/sysroot-arm64 \
+    -e CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-feature=-crt-static" \
+    -v "$cargo_home:/cargo" \
+    -v "$ROOT_DIR:/work" \
+    -w /work \
+    "$MUSL_IMAGE" \
+    cargo build --release --target "$target"
+
+  package_tar "$target"
+  BUILT_TARGETS+=("$target")
+}
+
 build_windows_target() {
   local target="$1"
   if [[ "$HOST_OS" == MINGW* || "$HOST_OS" == MSYS* || "$HOST_OS" == CYGWIN* ]]; then
@@ -145,6 +219,8 @@ for item in "${REQUESTED[@]}"; do
     all)
       build_linux_amd64
       build_linux_arm64
+      build_linux_musl_amd64
+      build_linux_musl_arm64
       build_windows_target "x86_64-pc-windows-msvc"
       build_windows_target "aarch64-pc-windows-msvc"
       build_macos_target "x86_64-apple-darwin"
@@ -152,13 +228,15 @@ for item in "${REQUESTED[@]}"; do
       ;;
     linux-amd64) build_linux_amd64 ;;
     linux-arm64) build_linux_arm64 ;;
+    linux-musl-amd64) build_linux_musl_amd64 ;;
+    linux-musl-arm64) build_linux_musl_arm64 ;;
     windows-amd64) build_windows_target "x86_64-pc-windows-msvc" ;;
     windows-arm64) build_windows_target "aarch64-pc-windows-msvc" ;;
     macos-amd64) build_macos_target "x86_64-apple-darwin" ;;
     macos-arm64) build_macos_target "aarch64-apple-darwin" ;;
     *)
       echo "Unknown target selector: $item" >&2
-      echo "Valid selectors: all linux-amd64 linux-arm64 windows-amd64 windows-arm64 macos-amd64 macos-arm64" >&2
+      echo "Valid selectors: all linux-amd64 linux-arm64 linux-musl-amd64 linux-musl-arm64 windows-amd64 windows-arm64 macos-amd64 macos-arm64" >&2
       exit 2
       ;;
   esac

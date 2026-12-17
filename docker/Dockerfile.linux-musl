@@ -1,0 +1,35 @@
+FROM rust:1-alpine
+
+RUN apk add --no-cache \
+      build-base pkgconf zig \
+      libxcb-dev libxkbcommon-dev freetype-dev fontconfig-dev wayland-dev \
+    && rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl \
+    && mkdir -p /sysroot-arm64/etc/apk/keys \
+    && cp /etc/apk/repositories /sysroot-arm64/etc/apk/ \
+    && cp /usr/share/apk/keys/aarch64/* /sysroot-arm64/etc/apk/keys/ \
+    && apk --arch aarch64 --root /sysroot-arm64 --initdb --no-scripts add \
+      musl-dev libxcb-dev libxkbcommon-dev freetype-dev fontconfig-dev wayland-dev
+
+RUN cat <<'EOF' > /usr/local/bin/aarch64-musl-cc
+#!/bin/sh
+export ZIG_GLOBAL_CACHE_DIR=/tmp/zig-cache
+export ZIG_LOCAL_CACHE_DIR=/tmp/zig-local-cache
+n=$#
+skip=0
+for arg in "$@"; do
+  if [ "$skip" -eq 1 ]; then
+    skip=0
+    continue
+  fi
+  case "$arg" in
+    --target=*|-Wl,--fix-cortex-a53-843419|--fix-cortex-a53-843419) continue ;;
+    -target) skip=1; continue ;;
+  esac
+  set -- "$@" "$arg"
+done
+shift "$n"
+exec zig cc -target aarch64-linux-musl -isystem /sysroot-arm64/usr/include -L/sysroot-arm64/usr/lib -L/sysroot-arm64/lib "$@"
+EOF
+RUN sed 's/^exec zig cc /exec zig c++ /' /usr/local/bin/aarch64-musl-cc > /usr/local/bin/aarch64-musl-cxx \
+    && printf '#!/bin/sh\nexport ZIG_GLOBAL_CACHE_DIR=/tmp/zig-cache\nexport ZIG_LOCAL_CACHE_DIR=/tmp/zig-local-cache\nexec zig ar "$@"\n' > /usr/local/bin/aarch64-musl-ar \
+    && chmod +x /usr/local/bin/aarch64-musl-cc /usr/local/bin/aarch64-musl-cxx /usr/local/bin/aarch64-musl-ar

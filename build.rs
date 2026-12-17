@@ -9,7 +9,9 @@ const LINUX_SHLIBS: &[(&str, &str)] = &[
 ];
 
 fn main() {
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux")
+        || env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("musl")
+    {
         return;
     }
 
