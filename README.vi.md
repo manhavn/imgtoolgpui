@@ -43,6 +43,16 @@ git push -u origin main
 
 Nếu muốn đổi tên CLI / Git mới, cập nhật `Cargo.toml`, `src/desktop.rs`, `src/main.rs`, `build-release.sh`, `README.md` rồi build lại.
 
+## Bản phát hành Linux
+
+Các gói `.tar.gz` Linux do `build-release.sh` / `build-all.sh` tạo ra đóng gói
+sẵn các thư viện GUI không thuộc hệ thống (`libxkbcommon`, `libxkbcommon-x11`,
+`libxcb`, `libxcb-xkb`, `libXau`, `libXdmcp`, và Wayland client nếu có) trong
+thư mục `lib/` cạnh binary, kèm `DT_RPATH=$ORIGIN/lib`. Giải nén toàn bộ archive
+rồi chạy `./imgtoolgpui`; không cần cài trước `libxkbcommon-x11-0` hay các gói
+runtime X11/XKB khác. Driver GPU, display server và desktop portal vẫn lấy từ hệ
+thống.
+
 ## Các giới hạn hiện tại
 
 - Chưa kiểm thử build/thực thi trên môi trường bàn giao vì máy này không cài `cargo`/`rustc`.

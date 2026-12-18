@@ -28,6 +28,14 @@ cargo run --release -- ~/Pictures/example.png
 ./target/release/imgtoolgpui --help
 ```
 
+Linux release archives built by `build-release.sh` / `build-all.sh` bundle the
+non-system GUI libraries (`libxkbcommon`, `libxkbcommon-x11`, `libxcb`,
+`libxcb-xkb`, `libXau`, `libXdmcp`, and Wayland client libs when available)
+under `lib/` next to the binary and embed `DT_RPATH=$ORIGIN/lib`. Extract the
+whole archive and run `./imgtoolgpui`; the X11/XKB runtime packages don't need
+to be installed. A GPU driver, display server, and desktop portal still come
+from the host.
+
 Install the current executable's file-manager integration:
 
 ```bash

@@ -9,9 +9,16 @@ const LINUX_SHLIBS: &[(&str, &str)] = &[
 ];
 
 fn main() {
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux")
-        || env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("musl")
-    {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
+        return;
+    }
+
+    // Release archives ship the non-system GUI libraries in `lib/` next to the
+    // binary. `--disable-new-dtags` emits DT_RPATH (not DT_RUNPATH) so glibc
+    // also uses it for transitive dependencies such as libxcb-xkb.so.1.
+    println!("cargo:rustc-link-arg-bins=-Wl,--disable-new-dtags,-rpath,$ORIGIN/lib");
+
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("musl") {
         return;
     }
 

@@ -36,7 +36,11 @@ detect_container_engine() {
 
 package_tar() {
   local target="$1"
-  tar -C "target/$target/release" -czf "release/$PROJECT_NAME-$target.tar.gz" "$BIN_NAME"
+  if [[ ! -d "target/$target/release/lib" ]]; then
+    echo "Missing bundled libraries directory: target/$target/release/lib" >&2
+    exit 1
+  fi
+  tar -C "target/$target/release" -czf "release/$PROJECT_NAME-$target.tar.gz" "$BIN_NAME" lib
   printf 'Packaged release/%s-%s.tar.gz\n' "$PROJECT_NAME" "$target"
 }
 
@@ -97,7 +101,7 @@ build_linux_arm64() {
     -v "$ROOT_DIR:/work" \
     -w /work \
     "$ARM64_IMAGE" \
-    cargo build --release --target "$target"
+    sh -c "cargo build --release --target '$target' && sh /work/scripts/stage-linux-libs.sh '$target' 'target/$target/release' /usr/lib/aarch64-linux-gnu"
 
   package_tar "$target"
   BUILT_TARGETS+=("$target")
@@ -133,7 +137,7 @@ build_linux_musl_amd64() {
     -v "$ROOT_DIR:/work" \
     -w /work \
     "$MUSL_IMAGE" \
-    cargo build --release --target "$target"
+    sh -c "cargo build --release --target '$target' && sh /work/scripts/stage-linux-libs.sh '$target' 'target/$target/release' /usr/lib"
 
   package_tar "$target"
   BUILT_TARGETS+=("$target")
@@ -169,7 +173,7 @@ build_linux_musl_arm64() {
     -v "$ROOT_DIR:/work" \
     -w /work \
     "$MUSL_IMAGE" \
-    cargo build --release --target "$target"
+    sh -c "cargo build --release --target '$target' && sh /work/scripts/stage-linux-libs.sh '$target' 'target/$target/release' /sysroot-arm64/usr/lib"
 
   package_tar "$target"
   BUILT_TARGETS+=("$target")

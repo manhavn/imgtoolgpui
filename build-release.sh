@@ -4,8 +4,12 @@ set -euo pipefail
 PROJECT_NAME="imgtoolgpui"
 BIN_NAME="imgtoolgpui"
 TARGET="${TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p release
 cargo build --release --target "$TARGET"
+if [[ "$TARGET" == *linux* ]]; then
+  sh "$ROOT_DIR/scripts/stage-linux-libs.sh" "$TARGET" "target/$TARGET/release"
+fi
 if [[ "$TARGET" == *windows* ]]; then
   BIN_PATH="target/$TARGET/release/$BIN_NAME.exe"
   ZIP_FILE="release/$PROJECT_NAME-$TARGET.zip"
@@ -17,6 +21,8 @@ with zipfile.ZipFile(dest, 'w', zipfile.ZIP_DEFLATED) as z:
     z.write(src,src.name)
 print(dest)
 PY
+elif [[ "$TARGET" == *linux* ]]; then
+  tar -C "target/$TARGET/release" -czf "release/$PROJECT_NAME-$TARGET.tar.gz" "$BIN_NAME" lib
 else
   tar -C "target/$TARGET/release" -czf "release/$PROJECT_NAME-$TARGET.tar.gz" "$BIN_NAME"
 fi
