@@ -82,6 +82,8 @@ fn main() {
                         title: Some("ImgTool GPUI".into()),
                         ..Default::default()
                     }),
+                    app_id: Some("imgtoolgpui".into()),
+                    icon: Some(std::sync::Arc::new(icon::generate_icon_rgba(128))),
                     ..Default::default()
                 },
                 move |window, cx| {

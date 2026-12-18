@@ -1,6 +1,6 @@
 [package]
 name = "imgtoolgpui"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "GPU-accelerated image viewer and annotation tool built with GPUI"
 license = "MIT"
