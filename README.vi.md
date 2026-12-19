@@ -47,11 +47,11 @@ Nếu muốn đổi tên CLI / Git mới, cập nhật `Cargo.toml`, `src/deskto
 
 Các gói `.tar.gz` Linux do `build-release.sh` / `build-all.sh` tạo ra đóng gói
 sẵn các thư viện GUI không thuộc hệ thống (`libxkbcommon`, `libxkbcommon-x11`,
-`libxcb`, `libxcb-xkb`, `libXau`, `libXdmcp`, và Wayland client nếu có) trong
-thư mục `lib/` cạnh binary, kèm `DT_RPATH=$ORIGIN/lib`. Giải nén toàn bộ archive
-rồi chạy `./imgtoolgpui`; không cần cài trước `libxkbcommon-x11-0` hay các gói
-runtime X11/XKB khác. Driver GPU, display server và desktop portal vẫn lấy từ hệ
-thống.
+`libxcb`, `libxcb-xkb`, `libXau`, `libXdmcp`) trong thư mục `lib/` cạnh binary,
+kèm `DT_RPATH=$ORIGIN/lib`. Giải nén toàn bộ archive rồi chạy `./imgtoolgpui`;
+không cần cài trước `libxkbcommon-x11-0` hay các gói runtime X11/XKB khác. Driver
+GPU, display server (kể cả thư viện Wayland client) và desktop portal vẫn lấy từ
+hệ thống.
 
 ## Các giới hạn hiện tại
 

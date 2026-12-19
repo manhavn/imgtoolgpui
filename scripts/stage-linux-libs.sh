@@ -81,9 +81,13 @@ is_system_lib() {
 #   imgtoolgpui -> libxkbcommon-x11.so.0, libxkbcommon.so.0, libxcb.so.1
 REQUIRED="libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb.so.1"
 
-# dlopen'ed by wayland-sys when the Wayland backend is selected. Bundling them
-# keeps Wayland sessions working without system Wayland packages.
-OPTIONAL="libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1 libffi.so.8"
+# Do NOT bundle libwayland-client.so.0 or other Wayland libraries. The binary
+# embeds DT_RPATH=$ORIGIN/lib, which glibc applies transitively to every
+# dlopen'ed dependency, including Mesa Vulkan/EGL drivers. Bundled older
+# Wayland clients shadow the system one for those drivers and leave the app
+# hanging without ever presenting a window. Wayland sessions always ship a
+# compatible system libwayland-client (it is part of the display server stack).
+OPTIONAL=""
 
 # musl has no base libgcc_s; the dynamically linked musl build needs it.
 if [ "$LIBC" = "musl" ]; then
