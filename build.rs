@@ -1,6 +1,10 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
+#[allow(dead_code)]
+#[path = "src/icon_raster.rs"]
+mod icon_raster;
+
 const LINUX_SHLIBS: &[(&str, &str)] = &[
     ("libxcb.so", "libxcb.so.1"),
     ("libfreetype.so", "libfreetype.so.6"),
@@ -9,10 +13,36 @@ const LINUX_SHLIBS: &[(&str, &str)] = &[
 ];
 
 fn main() {
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
-        return;
+    match env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("linux") => linux_main(),
+        Ok("windows") => windows_icon_resource(),
+        _ => {}
     }
+}
 
+/// Rasterizes `assets/icon.svg` into a multi-resolution `.ico` and embeds it as resource ID 1
+/// (what GPUI's Windows window-class loader requests) so the executable shows the same icon
+/// as Linux.
+fn windows_icon_resource() {
+    println!("cargo:rerun-if-changed=assets/icon.svg");
+
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"));
+    let svg = include_str!("assets/icon.svg");
+    let ico_path = out_dir.join("imgtoolgpui.ico");
+    std::fs::write(&ico_path, icon_raster::encode_ico(svg))
+        .expect("failed to write generated Windows icon");
+
+    let ico_for_rc = ico_path.to_string_lossy().replace('\\', "/");
+    let rc_path = out_dir.join("imgtoolgpui.rc");
+    std::fs::write(&rc_path, format!("1 ICON \"{}\"\n", ico_for_rc))
+        .expect("failed to write generated Windows resource script");
+
+    embed_resource::compile(&rc_path, embed_resource::NONE)
+        .manifest_optional()
+        .expect("failed to embed Windows icon resource");
+}
+
+fn linux_main() {
     // Release archives ship the non-system GUI libraries in `lib/` next to the
     // binary. `--disable-new-dtags` emits DT_RPATH (not DT_RUNPATH) so glibc
     // also uses it for transitive dependencies such as libxcb-xkb.so.1.

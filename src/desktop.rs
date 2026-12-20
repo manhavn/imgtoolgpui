@@ -463,6 +463,20 @@ mod linux {
         if let Some(updated) = rewrite_linux_desktop_entry(&existing, exe_path) {
             std::fs::write(&desktop_path, updated)?;
         }
+        // Self-heal icon files written by older versions whose PNG did not match the SVG.
+        let Some(data) = data_dir() else {
+            return Ok(());
+        };
+        let svg_path = data.join("icons/hicolor/scalable/apps/imgtoolgpui.svg");
+        if svg_path.is_file() && std::fs::read(&svg_path).ok().as_deref() != Some(ICON_SVG.as_bytes())
+        {
+            std::fs::write(&svg_path, ICON_SVG.as_bytes())?;
+        }
+        let png_path = data.join("icons/hicolor/128x128/apps/imgtoolgpui.png");
+        let png = generate_icon_png();
+        if png_path.is_file() && std::fs::read(&png_path).ok().as_deref() != Some(png.as_slice()) {
+            std::fs::write(&png_path, png)?;
+        }
         Ok(())
     }
 }
@@ -470,11 +484,50 @@ mod linux {
 #[cfg(windows)]
 mod windows {
     use super::*;
+    use crate::icon::generate_icon_ico;
     use winreg::enums::*;
     use winreg::RegKey;
 
     const APP_KEY_PATH: &str = r"Software\Classes\Applications\imgtoolgpui.exe";
     const PROGID_KEY_PATH: &str = r"Software\Classes\ImgToolGpui.Image";
+
+    /// Stable per-user path for the `.ico` referenced by Explorer file associations.
+    /// The registered command may be a `mise` shim, so the icon file cannot rely on
+    /// the shim carrying the exe's embedded icon resource.
+    fn icon_path() -> Option<PathBuf> {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("USERPROFILE")
+                    .filter(|v| !v.is_empty())
+                    .map(|p| PathBuf::from(p).join("AppData").join("Local"))
+            })?;
+        Some(base.join("imgtoolgpui").join("imgtoolgpui.ico"))
+    }
+
+    /// Writes the SVG-derived `.ico` if missing or outdated; returns `"<path>",0` icon location.
+    fn ensure_icon_file() -> Result<String, String> {
+        let path = icon_path().ok_or("Could not resolve %LOCALAPPDATA% or %USERPROFILE%")?;
+        let ico = generate_icon_ico();
+        if std::fs::read(&path).ok().as_deref() != Some(ico.as_slice()) {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create '{}': {}", parent.display(), e))?;
+            }
+            std::fs::write(&path, ico)
+                .map_err(|e| format!("Failed to write '{}': {}", path.display(), e))?;
+        }
+        Ok(format!("\"{}\",0", path.display()))
+    }
+
+    fn set_default_icon(hkcu: &RegKey, key_path: &str, icon_value: &str) -> Result<(), String> {
+        let (key, _) = hkcu
+            .create_subkey(format!(r"{}\DefaultIcon", key_path))
+            .map_err(|e| format!("Registry error: {}", e))?;
+        key.set_value("", &icon_value)
+            .map_err(|e| format!("Registry error: {}", e))
+    }
 
     pub fn is_installed() -> bool {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
@@ -485,6 +538,7 @@ mod windows {
     pub fn install(exe_path: &Path) -> Result<String, String> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let cmd_str = format!("\"{}\" \"%1\"", exe_path.display());
+        let icon_value = ensure_icon_file()?;
 
         // 1. Register under HKCU\Software\Classes\Applications\imgtoolgpui.exe\shell\open\command
         let (app_cmd_key, _) = hkcu
@@ -507,7 +561,11 @@ mod windows {
             .set_value("", &cmd_str)
             .map_err(|e| format!("Registry error: {}", e))?;
 
-        // 3. Add OpenWithProgids for each image extension
+        // 3. Point both file-association icons at the SVG-derived .ico
+        set_default_icon(&hkcu, APP_KEY_PATH, &icon_value)?;
+        set_default_icon(&hkcu, PROGID_KEY_PATH, &icon_value)?;
+
+        // 4. Add OpenWithProgids for each image extension
         for &ext in IMAGE_EXTENSIONS {
             if let Ok((ext_key, _)) =
                 hkcu.create_subkey(format!(r"Software\Classes\{}\OpenWithProgids", ext))
@@ -549,6 +607,19 @@ mod windows {
             let cur: String = prog_key.get_value("").unwrap_or_default();
             if cur != expected {
                 prog_key.set_value("", &expected)?;
+            }
+        }
+        // Self-heal icon file and association icon values after upgrades.
+        if let Ok(icon_value) = ensure_icon_file() {
+            for key_path in [APP_KEY_PATH, PROGID_KEY_PATH] {
+                if let Ok((icon_key, _)) =
+                    hkcu.create_subkey(format!(r"{}\DefaultIcon", key_path))
+                {
+                    let cur: String = icon_key.get_value("").unwrap_or_default();
+                    if cur != icon_value {
+                        let _ = icon_key.set_value("", &icon_value);
+                    }
+                }
             }
         }
         Ok(())
@@ -757,21 +828,27 @@ mod macos {
             }
 
             let plist_path = bundle.join("Contents/Info.plist");
-            if std::fs::read_to_string(&plist_path).ok().as_deref() != Some(expected_plist) {
+            let plist_changed =
+                std::fs::read_to_string(&plist_path).ok().as_deref() != Some(expected_plist);
+            if plist_changed {
                 std::fs::write(&plist_path, expected_plist)?;
                 updated = true;
             }
 
             let icns_path = bundle.join("Contents/Resources/AppIcon.icns");
-            if !icns_path.is_file() {
+            let png_path = bundle.join("Contents/Resources/AppIcon.png");
+            // Regenerate icons on version upgrade or when the bundle still carries an older
+            // icon bundle (pre-1024 chunk) instead of rasterizing on every launch.
+            let existing_icns = std::fs::read(&icns_path).ok();
+            let has_current_icns_format = existing_icns
+                .as_ref()
+                .is_some_and(|bytes| bytes.len() > 8 && bytes.windows(4).any(|w| w == b"ic10"));
+            if plist_changed || !has_current_icns_format || !png_path.is_file() {
                 if let Some(parent) = icns_path.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
                 std::fs::write(&icns_path, crate::icon::generate_icon_icns())?;
-                let _ = std::fs::write(
-                    bundle.join("Contents/Resources/AppIcon.png"),
-                    crate::icon::generate_icon_png(),
-                );
+                std::fs::write(&png_path, crate::icon::generate_icon_png())?;
                 updated = true;
             }
 

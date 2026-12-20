@@ -2555,11 +2555,12 @@ checksum = "6e44b0a4eaa4c82f441d50a963f2d5f05a787240aeee097597033e72accfd22f"
 
 [[package]]
 name = "imgtoolgpui"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "ab_glyph",
  "arboard",
  "chrono",
+ "embed-resource",
  "fontdb 0.23.0",
  "gpui",
  "gpui_platform",
@@ -2568,6 +2569,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "open",
+ "resvg",
  "rfd",
  "winreg",
 ]

@@ -6,6 +6,7 @@ pub mod color;
 pub mod desktop;
 pub mod history;
 pub mod icon;
+mod icon_raster;
 pub mod io;
 pub mod overlay;
 pub mod render;
@@ -68,12 +69,12 @@ fn parse_args() -> Option<PathBuf> {
 fn main() {
     let initial_path = parse_args();
     desktop::refresh_exec_path();
-    #[cfg(target_os = "macos")]
-    icon::apply_macos_native_icon(None);
 
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
+            #[cfg(target_os = "macos")]
+            icon::apply_macos_native_icon(None);
             let bounds = Bounds::centered(None, size(px(1280.), px(840.)), cx);
             cx.open_window(
                 WindowOptions {
