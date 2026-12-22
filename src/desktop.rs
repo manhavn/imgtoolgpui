@@ -703,11 +703,11 @@ pub fn write_macos_app_bundle(bundle: &Path, exe_path: &Path) -> Result<(), Stri
         .map_err(|e| format!("Failed to write '{}': {}", plist_path.display(), e))?;
 
     let icns_path = resources_dir.join("AppIcon.icns");
-    std::fs::write(&icns_path, crate::icon::generate_icon_icns())
+    std::fs::write(&icns_path, &crate::icon::MACOS_ICONS.icns)
         .map_err(|e| format!("Failed to write '{}': {}", icns_path.display(), e))?;
 
     let png_path = resources_dir.join("AppIcon.png");
-    std::fs::write(&png_path, crate::icon::generate_icon_png())
+    std::fs::write(&png_path, &crate::icon::MACOS_ICONS.png)
         .map_err(|e| format!("Failed to write '{}': {}", png_path.display(), e))?;
 
     let script = format!("#!/bin/sh\nexec \"{}\" \"$@\"\n", exe_path.display());
@@ -847,8 +847,8 @@ mod macos {
                 if let Some(parent) = icns_path.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
-                std::fs::write(&icns_path, crate::icon::generate_icon_icns())?;
-                std::fs::write(&png_path, crate::icon::generate_icon_png())?;
+                std::fs::write(&icns_path, &crate::icon::MACOS_ICONS.icns)?;
+                std::fs::write(&png_path, &crate::icon::MACOS_ICONS.png)?;
                 updated = true;
             }
 
@@ -932,8 +932,34 @@ mod tests {
         assert_eq!(&icns[0..4], b"icns");
         let recorded_len = u32::from_be_bytes([icns[4], icns[5], icns[6], icns[7]]) as usize;
         assert_eq!(recorded_len, icns.len());
-        // Verify PNG magic signature inside first chunk (offset 16)
-        assert_eq!(&icns[16..24], b"\x89PNG\r\n\x1a\n");
+        let png = std::fs::read(bundle.join("Contents/Resources/AppIcon.png")).unwrap();
+        let mut chunks = &icns[8..];
+        for size in [16, 32, 64, 128, 256, 512, 1024] {
+            let len = u32::from_be_bytes(chunks[4..8].try_into().unwrap()) as usize;
+            let frame = &chunks[8..len];
+            if size == 128 {
+                assert_eq!(frame, png);
+            }
+            let img = image::load_from_memory_with_format(frame, image::ImageFormat::Png)
+                .unwrap()
+                .into_rgba8();
+            assert_eq!(img.dimensions(), (size, size));
+
+            // Fractional edge pixels at smaller sizes may be partially covered.
+            let inset = size * 100 / 1024;
+            let mut edges = [size; 4];
+            for (x, y, pixel) in img.enumerate_pixels() {
+                if pixel[3] != 0 {
+                    edges[0] = edges[0].min(x);
+                    edges[1] = edges[1].min(y);
+                    edges[2] = edges[2].min(size - 1 - x);
+                    edges[3] = edges[3].min(size - 1 - y);
+                }
+            }
+            assert_eq!(edges, [inset; 4], "macOS icon at {size}px");
+            chunks = &chunks[len..];
+        }
+        assert!(chunks.is_empty());
 
         std::fs::remove_dir_all(&temp).ok();
     }

@@ -26,9 +26,14 @@ pub fn generate_icon_png() -> Vec<u8> {
     generate_icon_png_sized(128)
 }
 
-/// Generates a complete Apple `.icns` icon bundle containing multi-resolution PNG chunks
-/// (`16x16` through `1024x1024`) rasterized from `assets/icon.svg` for macOS `ImgToolGpui.app`.
-pub fn generate_icon_icns() -> Vec<u8> {
+pub struct MacosIcons {
+    pub icns: Vec<u8>,
+    pub png: Vec<u8>,
+}
+
+/// Share the same artwork between the app bundle, Finder and the running Dock icon.
+pub static MACOS_ICONS: std::sync::LazyLock<MacosIcons> = std::sync::LazyLock::new(|| {
+    use resvg::tiny_skia::{Pixmap, Transform};
     let entries: [(&[u8; 4], u32); 7] = [
         (b"icp4", 16),
         (b"icp5", 32),
@@ -40,9 +45,17 @@ pub fn generate_icon_icns() -> Vec<u8> {
     ];
 
     let tree = crate::icon_raster::parse_svg(ICON_SVG);
-    let mut chunks: Vec<([u8; 4], Vec<u8>)> = Vec::with_capacity(entries.len());
+    // The macOS tile occupies 824 px of a 1024 px canvas, including the outer stroke.
+    let bounds = tree.root().abs_stroke_bounding_box();
+    let mut chunks = Vec::with_capacity(entries.len());
     for (ostype, sz) in entries {
-        let pixmap = crate::icon_raster::render_tree(&tree, sz);
+        let side = sz as f32;
+        let scale = side * (824.0 / 1024.0) / bounds.width().max(bounds.height());
+        let dx = (side - bounds.width() * scale) / 2.0 - bounds.x() * scale;
+        let dy = (side - bounds.height() * scale) / 2.0 - bounds.y() * scale;
+        let mut pixmap = Pixmap::new(sz, sz).expect("valid icon pixmap size");
+        let transform = Transform::from_scale(scale, scale).post_translate(dx, dy);
+        resvg::render(&tree, transform, &mut pixmap.as_mut());
         chunks.push((*ostype, crate::icon_raster::encode_png(&pixmap)));
     }
 
@@ -50,14 +63,18 @@ pub fn generate_icon_icns() -> Vec<u8> {
     let mut icns = Vec::with_capacity(total_len as usize);
     icns.extend_from_slice(b"icns");
     icns.extend_from_slice(&total_len.to_be_bytes());
+    let mut png_128 = Vec::new();
     for (tag, png) in chunks {
         let chunk_len = (8 + png.len()) as u32;
         icns.extend_from_slice(&tag);
         icns.extend_from_slice(&chunk_len.to_be_bytes());
         icns.extend_from_slice(&png);
+        if &tag == b"ic07" {
+            png_128 = png;
+        }
     }
-    icns
-}
+    MacosIcons { icns, png: png_128 }
+});
 
 /// Generates a multi-resolution Windows `.ico` (16–256 px) rasterized from `assets/icon.svg`.
 pub fn generate_icon_ico() -> Vec<u8> {
@@ -77,11 +94,8 @@ pub fn apply_macos_native_icon(target_path: Option<&std::path::Path>) {
         NSApplication, NSImage, NSWorkspace, NSWorkspaceIconCreationOptions,
     };
     use objc2_foundation::{NSData, NSString};
-    use std::sync::LazyLock;
 
-    static ICON_ICNS: LazyLock<Vec<u8>> = LazyLock::new(generate_icon_icns);
-
-    let data = NSData::with_bytes(&ICON_ICNS);
+    let data = NSData::with_bytes(&MACOS_ICONS.icns);
     let Some(ns_img) = NSImage::initWithData(NSImage::alloc(), &data) else {
         return;
     };
